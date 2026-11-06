@@ -46,9 +46,12 @@ button:disabled { opacity: .58; cursor: not-allowed; }
 #status { min-height: 1.35em; margin: 6px 0; color: var(--muted); font-size: .9rem; }
 #comparison { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 13px; }
 .comparison-head { display: flex; gap: 4px 20px; flex-wrap: wrap; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
+#contrast { color: var(--muted); font-size: .89rem; display: flex; gap: 8px; align-items: baseline; }
+#contrast summary { cursor: pointer; }
+#contrast p { max-width: 500px; padding-top: 3px; }
 .routes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 article {
-  min-width: 0;
+  display: grid; grid-template-rows: subgrid; grid-row: span 3; min-width: 0;
   padding: 14px; border: 1px solid var(--line); border-top: 4px solid var(--accent);
   background: #f0ede7; border-radius: 6px;
 }
@@ -56,6 +59,37 @@ article.selected { border-color: var(--accent); background: #fbf9ff; }
 article h3 { font-size: .86rem; color: var(--accent); }
 .hook { font: 600 1.28rem/1.17 Georgia, serif; letter-spacing: -.016em; margin-top: 7px; }
 .rationale { color: var(--muted); font-size: .88rem; margin-top: 6px; }
+.story-path { display: grid; align-content: start; gap: 19px; padding: 0; margin: 0; list-style: none; }
+.story-node {
+  position: relative; display: grid; grid-template-columns: 2em minmax(0, 1fr); align-items: start;
+  gap: 7px; padding: 8px 10px; border: 1px solid #bcb8c0; border-inline-start: 4px solid var(--fact-color);
+  border-radius: 6px; background: var(--card); font-size: .88rem; line-height: 1.32;
+  overflow-wrap: anywhere;
+}
+.story-node + .story-node::before, .story-node + .story-node::after {
+  content: ""; position: absolute; left: 50%; pointer-events: none;
+}
+.story-node + .story-node::before {
+  top: -20px; height: 13px; border-left: 2px solid #746987;
+  transform: translateX(-50%);
+}
+.story-node + .story-node::after {
+  top: -11px; width: 7px; height: 7px;
+  border: solid #746987; border-width: 0 2px 2px 0; transform: translateX(-50%) rotate(45deg);
+}
+.story-node[data-fact="1"] { --fact-color: #5142a0; }
+.story-node[data-fact="2"] { --fact-color: #08766f; }
+.story-node[data-fact="3"] { --fact-color: #ac5532; }
+.story-node[data-fact="4"] { --fact-color: #a13870; }
+.story-node[data-fact="5"] { --fact-color: #34729a; }
+.story-node[data-fact="6"] { --fact-color: #667821; }
+.story-node[data-fact="7"] { --fact-color: #77543d; }
+.story-node[data-fact="8"] { --fact-color: #566578; }
+.ref { font-weight: 750; color: var(--fact-color); }
+.choose { justify-self: start; }
+#chosen { margin-top: 20px; }
+#chosen label { margin-bottom: 6px; }
+#chosen button { margin-top: 7px; }
 [hidden] { display: none !important; }
 @media (max-width: 680px) {
   main { width: calc(100% - 28px); padding-top: 18px; }
@@ -76,18 +110,38 @@ article h3 { font-size: .86rem; color: var(--accent); }
   <textarea id="json" rows="5" required></textarea>
   <div class="controls">
     <button class="primary" type="submit">Show routes</button>
+    <button type="button" id="example">View saved comparison</button>
   </div>
 </form>
 <p id="status" role="status"></p>
-<div class="routes" id="routes"></div>
+<section id="comparison" aria-labelledby="comparison-heading" hidden>
+  <div class="comparison-head">
+    <h2 id="comparison-heading">Compare story paths</h2>
+    <details id="contrast"><summary id="contrast-summary"></summary><p id="contrast-note"></p></details>
+  </div>
+  <div class="routes" id="routes"></div>
+</section>
+<section id="chosen" hidden>
+  <label for="export">Selected route</label>
+  <textarea readonly id="export" rows="5"></textarea>
+  <button type="button" id="copy">Copy outline</button>
+  <span id="copy-status" role="status"></span>
+</section>
 </main>
 <script>
+const exampleFacts = ["Tides are the regular rise and fall of sea level at a coast.", "The Moon's gravity is the main influence on ocean tides.", "The Sun's gravity also affects the tides.", "At many coasts, the water reaches high tide twice in a lunar day.", "Coastlines and seafloor features can change the local tide pattern."];
+const exampleRoutes = {"question": {"hook": "Why can the sea look so different when you return to the same beach?", "rationale": "A familiar observation gives the viewer a reason to follow the explanation.", "order": [1, 2, 3, 4, 5]}, "result": {"hook": "At many coasts, high tide arrives twice in one lunar day.", "rationale": "The surprising frequency comes first, then the outline explains what shapes the pattern.", "order": [4, 1, 2, 3, 5]}, "misconception": {"hook": "Does the Moon explain everything about the tides at your beach?", "rationale": "The outline starts with the Moon, then shows what else changes local tides.", "order": [2, 3, 5, 1, 4]}};
 const routeTypes = [
   ["question", "Question first"],
   ["result", "Result first"],
   ["misconception", "Misconception first"]
 ];
 
+const ui = Object.fromEntries([
+  "source", "facts", "example", "status", "comparison",
+  "comparison-heading", "contrast", "contrast-summary", "contrast-note", "routes", "chosen",
+  "export", "copy", "copy-status"
+].map(id => [id, document.getElementById(id)]));
 function add(tag, text, parent, className) {
   const element = document.createElement(tag);
   element.textContent = text;
@@ -96,37 +150,115 @@ function add(tag, text, parent, className) {
   return element;
 }
 
-const form = document.getElementById("source");
-const cards = document.getElementById("routes");
-const message = document.getElementById("status");
-form.addEventListener("input", () => {
-  cards.replaceChildren();
-  message.textContent = "";
-});
-form.addEventListener("submit", event => {
-  event.preventDefault();
-  const facts = form.elements.facts.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  cards.replaceChildren();
-  try {
-    const data = JSON.parse(form.elements.json.value);
-    for (const [key, title] of routeTypes) {
-      const route = data[key];
-      const card = add("article", "", cards);
-      add("h3", title, card);
-      add("p", route.hook, card, "hook");
-      add("p", route.rationale, card, "rationale");
-      const list = add("ol", "", card);
-      for (const id of route.order) {
-        if (!Number.isInteger(id) || id < 1 || id > facts.length) throw new Error();
-        add("li", facts[id - 1], list);
-      }
+function clearComparison() {
+  ui.comparison.hidden = true;
+  ui.chosen.hidden = true;
+  ui.routes.replaceChildren();
+  ui.export.value = "";
+  ui["copy-status"].textContent = "";
+}
+
+function formatRoutes(result, count) {
+  const allIds = Array.from({length: count}, (_, index) => index + 1);
+  return routeTypes.map(([key, title]) => {
+    const {hook, rationale, order} = result[key];
+    if (typeof hook !== "string" || !hook.trim() || typeof rationale !== "string" || !rationale.trim() || !Array.isArray(order)) {
+      throw new Error("Missing route content");
     }
-    message.textContent = "";
+    const proposed = order.filter(id => Number.isInteger(id) && allIds.includes(id));
+    const unique = [...new Set(proposed)];
+    return {
+      title, hook: hook.trim(), rationale: rationale.trim(),
+      order: [...unique, ...allIds.filter(id => !unique.includes(id))],
+      adjusted: unique.length !== count || order.length !== count
+    };
+  });
+}
+
+function compare(result, facts, label) {
+  const routes = formatRoutes(result, facts.length);
+  clearComparison();
+  const firstCount = new Set(routes.map(route => route.order[0])).size;
+  const sequenceCount = new Set(routes.map(route => route.order.join(","))).size;
+  const flagged = firstCount < routes.length || sequenceCount < routes.length;
+  ui["comparison-heading"].textContent = label;
+  ui["contrast-summary"].textContent = flagged ? "Overlap in source order" : "Three distinct source orders";
+  ui["contrast-note"].textContent =
+    `${sequenceCount} of 3 unique sequences and ${firstCount} different first source points. This check compares order only.` +
+    (routes.some(route => route.adjusted) ? " The app restored missing references or removed invalid ones." : "");
+  ui.contrast.open = flagged;
+  ui.comparison.hidden = false;
+
+  for (const route of routes) {
+    const article = add("article", "", ui.routes);
+    const heading = add("div", "", article);
+    add("h3", route.title, heading);
+    add("p", route.hook, heading, "hook");
+    add("p", route.rationale, heading, "rationale");
+    const sequence = add("ol", "", article, "story-path");
+    sequence.setAttribute("role", "list");
+    sequence.setAttribute("aria-label", "Source point order");
+    for (const id of route.order) {
+      const row = add("li", "", sequence, "story-node");
+      row.dataset.fact = id;
+      add("span", `F${id}`, row, "ref");
+      add("span", facts[id - 1], row);
+    }
+    const button = add("button", "Choose route", article, "choose");
+    button.type = "button";
+    button.setAttribute("aria-label", `Choose ${route.title} route`);
+    button.setAttribute("aria-pressed", "false");
+    button.addEventListener("click", () => {
+      for (const other of ui.routes.querySelectorAll("button")) {
+        other.setAttribute("aria-pressed", "false");
+        other.closest("article").classList.remove("selected");
+      }
+      button.setAttribute("aria-pressed", "true");
+      article.classList.add("selected");
+      ui.export.value = [route.title, route.hook, ...route.order.map((id, index) => `${index + 1}. ${facts[id - 1]}`)].join("\n");
+      ui.chosen.hidden = false;
+      ui["copy-status"].textContent = "";
+    });
+  }
+}
+
+function showSaved() {
+  ui.facts.value = exampleFacts.join("\n");
+  document.getElementById("json").value = JSON.stringify(exampleRoutes, null, 2);
+  compare(exampleRoutes, exampleFacts, "Saved story paths");
+  ui.status.textContent = "Prepared example for the tides source points.";
+}
+ui.source.addEventListener("input", () => {
+  clearComparison();
+  ui.status.textContent = "";
+});
+ui.source.addEventListener("submit", event => {
+  event.preventDefault();
+  const facts = ui.facts.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  clearComparison();
+  if (facts.length < 3 || facts.length > 8) {
+    ui.status.textContent = "Enter 3 to 8 facts.";
+    return;
+  }
+  try {
+    compare(JSON.parse(document.getElementById("json").value), facts, "Compare story paths");
+    ui.status.textContent = "Choose a route below.";
   } catch {
-    cards.replaceChildren();
-    message.textContent = "Check your facts and paste the full JSON response.";
+    ui.status.textContent = "Check the JSON for all three routes.";
   }
 });
+ui.example.addEventListener("click", showSaved);
+ui.copy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(ui.export.value);
+    ui["copy-status"].textContent = "Outline copied.";
+  } catch {
+    ui.export.focus();
+    ui.export.select();
+    ui["copy-status"].textContent = "Outline selected. Use your keyboard to copy it.";
+  }
+});
+showSaved();
 </script>
 </body>
 </html>
