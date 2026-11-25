@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 import FoundationModels
+import WebKit
 
 struct RouteDraft: Codable {
     var hook: String
@@ -51,14 +52,83 @@ func generate(_ facts: [String]) async throws -> RouteComparison {
     return try JSONDecoder().decode(RouteComparison.self, from: Data(response.content.jsonString.utf8))
 }
 
+@MainActor
+final class PlaygroundApp: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
+    private var window: NSWindow!
+    private var webView: WKWebView!
+    private var generation: Task<Void, Never>?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(self, name: "playground")
+        webView = WKWebView(frame: .zero, configuration: config)
+
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1240, height: 830),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered, defer: false
+        )
+        window.title = "Story Structure Playground"
+        window.contentView = webView
+        window.minSize = NSSize(width: 720, height: 600)
+        window.center()
+        if let page = Bundle.main.url(forResource: "Playground", withExtension: "html") {
+            webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let facts = message.body as? [String],
+              (3...8).contains(facts.count), facts.allSatisfy({ (1...240).contains($0.count) }),
+              generation == nil
+        else { return }
+        generation = Task {
+            defer { generation = nil }
+            do {
+                let result = try await generate(facts)
+                let json = String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
+                let _: Any? = try await webView.callAsyncJavaScript(
+                    "window.playgroundReceive(JSON.parse(payload));", arguments: ["payload": json],
+                    in: nil, contentWorld: .page
+                )
+            } catch {
+                let message = error is PlaygroundError ? error.localizedDescription :
+                    "Generation was interrupted. Try again or open the saved comparison."
+                let _: Any? = try? await webView.callAsyncJavaScript(
+                    "window.playgroundFail(message);", arguments: ["message": message],
+                    in: nil, contentWorld: .page
+                )
+            }
+        }
+    }
+}
+
 @main
 struct Main {
-    static func main() async throws {
-        let data = FileHandle.standardInput.readDataToEndOfFile()
-        let facts = try JSONDecoder().decode([String].self, from: data)
-        let result = try await generate(facts)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        FileHandle.standardOutput.write(try encoder.encode(result))
+    @MainActor static func main() async {
+        if CommandLine.arguments.contains("--stdin") {
+            do {
+                let data = FileHandle.standardInput.readDataToEndOfFile()
+                let facts = try JSONDecoder().decode([String].self, from: data)
+                let result = try await generate(facts)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                FileHandle.standardOutput.write(try encoder.encode(result))
+            } catch {
+                FileHandle.standardError.write(Data("\(error)\n".utf8))
+                exit(1)
+            }
+            return
+        }
+
+        let app = NSApplication.shared
+        let delegate = PlaygroundApp()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        withExtendedLifetime(delegate) { app.run() }
     }
 }

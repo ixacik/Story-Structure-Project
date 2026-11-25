@@ -104,16 +104,18 @@ article h3 { font-size: .86rem; color: var(--accent); }
   <p>Compare ways to tell a short science or technology video.</p>
 </header>
 <form id="source">
-  <label for="facts">Facts (one per line)</label>
-  <textarea id="facts" rows="5" required></textarea>
-  <label for="json">Routes from the command line</label>
-  <textarea id="json" rows="5" required></textarea>
+  <details id="source-points" open>
+    <summary>Your source points</summary>
+    <p class="hint" id="input-hint">Enter 3 to 8 points, one per line. Each point can have up to 240 characters.</p>
+    <textarea id="facts" rows="5" spellcheck="false" aria-label="Your source points" aria-describedby="input-hint"></textarea>
+  </details>
   <div class="controls">
-    <button class="primary" type="submit">Show routes</button>
+    <button type="submit" class="primary" id="generate">Generate routes</button>
+    <button type="button" id="load">Load tides example</button>
     <button type="button" id="example">View saved comparison</button>
   </div>
 </form>
-<p id="status" role="status"></p>
+<p id="status" role="status" aria-live="polite"></p>
 <section id="comparison" aria-labelledby="comparison-heading" hidden>
   <div class="comparison-head">
     <h2 id="comparison-heading">Compare story paths</h2>
@@ -138,10 +140,13 @@ const routeTypes = [
 ];
 
 const ui = Object.fromEntries([
-  "source", "facts", "example", "status", "comparison",
+  "source", "source-points", "facts", "generate", "load", "example", "status", "input-hint", "comparison",
   "comparison-heading", "contrast", "contrast-summary", "contrast-note", "routes", "chosen",
   "export", "copy", "copy-status"
 ].map(id => [id, document.getElementById(id)]));
+const bridge = window.webkit?.messageHandlers?.playground;
+let pendingFacts = null;
+
 function add(tag, text, parent, className) {
   const element = document.createElement(tag);
   element.textContent = text;
@@ -156,6 +161,19 @@ function clearComparison() {
   ui.routes.replaceChildren();
   ui.export.value = "";
   ui["copy-status"].textContent = "";
+}
+
+function setBusy(busy) {
+  ui.facts.readOnly = busy;
+  for (const button of [ui.generate, ui.load, ui.example]) button.disabled = busy || (!bridge && button === ui.generate);
+  ui.source.setAttribute("aria-busy", String(busy));
+}
+
+function resetInput() {
+  ui.facts.value = exampleFacts.join("\n");
+  clearComparison();
+  ui["source-points"].open = true;
+  ui.status.textContent = bridge ? "Tides example loaded." : "Open the Mac app to generate new routes.";
 }
 
 function formatRoutes(result, count) {
@@ -187,6 +205,7 @@ function compare(result, facts, label) {
     `${sequenceCount} of 3 unique sequences and ${firstCount} different first source points. This check compares order only.` +
     (routes.some(route => route.adjusted) ? " The app restored missing references or removed invalid ones." : "");
   ui.contrast.open = flagged;
+  ui["source-points"].open = false;
   ui.comparison.hidden = false;
 
   for (const route of routes) {
@@ -223,31 +242,51 @@ function compare(result, facts, label) {
 }
 
 function showSaved() {
-  ui.facts.value = exampleFacts.join("\n");
-  document.getElementById("json").value = JSON.stringify(exampleRoutes, null, 2);
+  resetInput();
   compare(exampleRoutes, exampleFacts, "Saved story paths");
   ui.status.textContent = "Prepared example for the tides source points.";
 }
-ui.source.addEventListener("input", () => {
+
+ui.facts.addEventListener("input", () => {
   clearComparison();
-  ui.status.textContent = "";
+  ui.status.textContent = bridge ? "" : "Open the Mac app to generate new routes.";
 });
+ui.load.addEventListener("click", resetInput);
+ui.example.addEventListener("click", showSaved);
 ui.source.addEventListener("submit", event => {
   event.preventDefault();
+  if (!bridge || pendingFacts) return;
   const facts = ui.facts.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  clearComparison();
-  if (facts.length < 3 || facts.length > 8) {
-    ui.status.textContent = "Enter 3 to 8 facts.";
+  if (facts.length < 3 || facts.length > 8 || facts.some(line => [...line].length > 240)) {
+    ui.status.textContent = "Enter 3 to 8 points, each no longer than 240 characters.";
+    ui["source-points"].open = true;
+    ui.facts.focus();
     return;
   }
-  try {
-    compare(JSON.parse(document.getElementById("json").value), facts, "Compare story paths");
-    ui.status.textContent = "Choose a route below.";
-  } catch {
-    ui.status.textContent = "Check the JSON for all three routes.";
-  }
+  clearComparison();
+  pendingFacts = facts;
+  setBusy(true);
+  ui.status.textContent = "Generating three routes on this Mac…";
+  bridge.postMessage(facts);
 });
-ui.example.addEventListener("click", showSaved);
+
+window.playgroundReceive = result => {
+  if (!pendingFacts) return;
+  try {
+    compare(result, pendingFacts, "Compare story paths");
+    ui.status.textContent = "Routes are ready. Check each opening against your facts.";
+  } catch {
+    ui.status.textContent = "The model returned an incomplete comparison. Try again or view the saved comparison.";
+  } finally {
+    pendingFacts = null;
+    setBusy(false);
+  }
+};
+window.playgroundFail = message => {
+  pendingFacts = null;
+  setBusy(false);
+  ui.status.textContent = message;
+};
 ui.copy.addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(ui.export.value);
@@ -258,7 +297,12 @@ ui.copy.addEventListener("click", async () => {
     ui["copy-status"].textContent = "Outline selected. Use your keyboard to copy it.";
   }
 });
-showSaved();
+setBusy(false);
+if (bridge) resetInput();
+else {
+  ui["input-hint"].textContent = "Open the Mac app to generate new routes. This page replays the saved tides example.";
+  showSaved();
+}
 </script>
 </body>
 </html>
