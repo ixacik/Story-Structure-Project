@@ -59,6 +59,7 @@ final class PlaygroundApp: NSObject, NSApplicationDelegate, WKScriptMessageHandl
     private var generation: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        installMenus()
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "playground")
         webView = WKWebView(frame: .zero, configuration: config)
@@ -77,6 +78,28 @@ final class PlaygroundApp: NSObject, NSApplicationDelegate, WKScriptMessageHandl
         }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func installMenus() {
+        let main = NSMenu()
+        let application = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit Story Structure Playground", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        application.submenu = appMenu
+        main.addItem(application)
+
+        let edit = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        for (title, action, key) in [
+            ("Undo", "undo:", "z"), ("Redo", "redo:", "Z"),
+            ("Cut", "cut:", "x"), ("Copy", "copy:", "c"),
+            ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")
+        ] {
+            editMenu.addItem(withTitle: title, action: NSSelectorFromString(action), keyEquivalent: key)
+        }
+        edit.submenu = editMenu
+        main.addItem(edit)
+        NSApp.mainMenu = main
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
