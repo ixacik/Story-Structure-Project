@@ -14,8 +14,8 @@ private struct PlaygroundView: View {
     @State private var source = ""
     @State private var busy = false
     @State private var notice = ""
-    @State private var input: [String] = []
-    @State private var result: RouteComparison?
+    @State private var outlines: OutlineSet?
+    @State private var selection: OpeningStyle = .question
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -30,36 +30,36 @@ private struct PlaygroundView: View {
             HStack {
                 Button("Generate openings", action: request)
                     .disabled(busy)
-                if busy { ProgressView() }
+                Button("Try the Tides Example") {
+                    source = TidesExample.facts.joined(separator: "\n")
+                    outlines = try? OutlineSet(facts: TidesExample.facts,
+                                               response: TidesExample.response, isExample: true)
+                    notice = ""
+                }
+                .disabled(busy)
                 Text(notice)
             }
-            if let result {
-                ScrollView {
-                    HStack(alignment: .top, spacing: 20) {
-                        column("Question", result.question)
-                        column("Result", result.result)
-                        column("Misconception", result.misconception)
+            if busy {
+                GenerationSkeleton(facts: source.split(whereSeparator: \.isNewline).map(String.init))
+            } else if let outlines {
+                Picker("Opening", selection: $selection) {
+                    ForEach(OpeningStyle.allCases) { style in
+                        Text(style.title).tag(style)
                     }
+                }
+                .pickerStyle(.segmented)
+                Text(outlines[selection].hook).font(.title2)
+                ScrollView {
+                    BeatList(beats: outlines.beats(for: selection))
+                }
+                let hook = outlines[selection].hook
+                HStack {
+                    ShareLink("Share outline", item: outlines.clipboardText(for: selection, hook: hook))
+                    ShareLink("Share Markdown", item: outlines.markdown(for: selection, hook: hook))
                 }
             }
         }
         .padding()
-    }
-
-    private func column(_ title: String, _ route: RouteDraft) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.headline)
-            Text(route.hook)
-            ForEach(Array(route.order.enumerated()), id: \.offset) { index, id in
-                if (1...input.count).contains(id) {
-                    if let cues = route.beats, cues.indices.contains(index) {
-                        Text(cues[index]).font(.caption)
-                    }
-                    Text(input[id - 1])
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func request() {
@@ -76,8 +76,7 @@ private struct PlaygroundView: View {
             defer { busy = false }
             do {
                 let response = try await generate(facts)
-                result = response
-                input = facts
+                outlines = try OutlineSet(facts: facts, response: response)
             } catch {
                 notice = error.localizedDescription
             }
