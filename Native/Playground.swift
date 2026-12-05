@@ -11,6 +11,8 @@ struct PlaygroundApp: App {
 }
 
 private struct PlaygroundView: View {
+    @State private var vimEnabled = false
+    @State private var mode: VimMode = .normal
     @State private var source = ""
     @State private var busy = false
     @State private var notice = ""
@@ -22,8 +24,11 @@ private struct PlaygroundView: View {
             Group {
                 Text("Source notes")
                     .font(.headline)
-                TextEditor(text: $source)
-                    .font(.body)
+                HStack {
+                    Toggle("Vim", isOn: $vimEnabled)
+                    if vimEnabled { Text(mode.label) }
+                }
+                SourceEditor(text: $source, vimEnabled: vimEnabled, mode: $mode)
                     .frame(minHeight: 110)
             }
 
