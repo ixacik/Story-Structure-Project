@@ -2,14 +2,18 @@ import AppKit
 import SwiftUI
 
 enum VimMode {
-    case normal, insert
+    case normal, insert, visual, visualLine
 
     var label: String {
         switch self {
         case .normal: "NORMAL"
         case .insert: "INSERT"
+        case .visual: "VISUAL"
+        case .visualLine: "V-LINE"
         }
     }
+
+    var isVisual: Bool { self == .visual || self == .visualLine }
 }
 
 struct SourceEditor: NSViewRepresentable {
@@ -26,7 +30,7 @@ struct SourceEditor: NSViewRepresentable {
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
 
-        let editor = VimTextView(frame: scroll.contentView.bounds)
+        let editor = VimTextView.make(frame: scroll.contentView.bounds)
         editor.delegate = context.coordinator
         editor.onModeChange = { [weak coordinator = context.coordinator] mode in
             guard let coordinator, coordinator.parent.mode != mode else { return }
@@ -78,9 +82,24 @@ struct SourceEditor: NSViewRepresentable {
 }
 
 final class VimTextView: NSTextView {
+    // An explicit TextKit 1 stack lets the editor draw and place its modal cursor.
+    private var backingStorage: NSTextStorage?
+
+    static func make(frame: NSRect) -> VimTextView {
+        let storage = NSTextStorage()
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: frame.width, height: .greatestFiniteMagnitude))
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        let editor = VimTextView(frame: frame, textContainer: container)
+        editor.backingStorage = storage
+        return editor
+    }
+
     var vimEnabled = false {
         didSet {
             guard oldValue != vimEnabled else { return }
+            if mode.isVisual { leaveVisual() }
             mode = vimEnabled ? .normal : .insert
             pendingKey = nil
             needsDisplay = true
@@ -97,8 +116,13 @@ final class VimTextView: NSTextView {
     }
 
     private var pendingKey: String?
+    private var yank = ""
+    private var yankIsLine = false
+    private var visualAnchor: Int?
+    private var visualHead: Int?
 
     func moveToBeginning() {
+        if mode.isVisual { leaveVisual() }
         go(to: 0)
     }
 
@@ -108,6 +132,7 @@ final class VimTextView: NSTextView {
         guard !modifiers.contains(.command) else { super.keyDown(with: event); return }
 
         if event.keyCode == 53 {
+            if mode.isVisual { leaveVisual() }
             if mode == .insert {
                 breakUndoCoalescing()
                 mode = .normal
@@ -125,18 +150,26 @@ final class VimTextView: NSTextView {
         guard modifiers.isEmpty else { return }
 
         if event.keyCode == 48 {
+            if mode.isVisual { leaveVisual() }
             super.keyDown(with: event)
             return
         }
         let motions = [123: "h", 124: "l", 125: "j", 126: "k"]
         let command = motions[Int(event.keyCode)] ?? key
         let buffer = string as NSString
-        let cursor = min(selectedRange().location, buffer.length)
+        let cursor = min(visualHead ?? selectedRange().location, buffer.length)
         let bounds = lineBounds(in: buffer, at: cursor)
+        if mode.isVisual {
+            handleVisual(command, buffer: buffer, cursor: cursor, bounds: bounds)
+            return
+        }
+
         if let pendingKey {
             self.pendingKey = nil
             switch (pendingKey, command) {
             case ("g", "g"): go(to: 0); return
+            case ("d", "d"): yankLine(bounds, delete: true); return
+            case ("y", "y"): yankLine(bounds, delete: false); return
             default: break
             }
         }
@@ -156,7 +189,30 @@ final class VimTextView: NSTextView {
             insertText("\n", replacementRange: NSRange(location: bounds.start, length: 0))
             go(to: bounds.start)
             startInsert()
-        case "g": pendingKey = command
+        case "g", "d", "y": pendingKey = command
+        case "v", "V":
+            visualAnchor = cursor
+            visualHead = cursor
+            mode = command == "v" ? .visual : .visualLine
+            selectVisual(in: buffer)
+        case "x":
+            if cursor < bounds.contentEnd {
+                let range = buffer.rangeOfComposedCharacterSequence(at: cursor)
+                yank = buffer.substring(with: range)
+                yankIsLine = false
+                insertText("", replacementRange: range)
+            }
+        case "p":
+            if yankIsLine {
+                let prefix = bounds.contentEnd == bounds.end && bounds.end > 0 ? "\n" : ""
+                insertText(prefix + yank, replacementRange: NSRange(location: bounds.end, length: 0))
+            } else if !yank.isEmpty {
+                if cursor < bounds.contentEnd { moveRight(nil) }
+                insertText(yank, replacementRange: selectedRange())
+            }
+        case "P":
+            let location = yankIsLine ? bounds.start : cursor
+            if !yank.isEmpty { insertText(yank, replacementRange: NSRange(location: location, length: 0)) }
         case "u": undoManager?.undo()
         default: break
         }
@@ -191,6 +247,76 @@ final class VimTextView: NSTextView {
         return true
     }
 
+    private func handleVisual(_ key: String, buffer: NSString, cursor: Int, bounds: LineBounds) {
+        if key == "v" || key == "V" {
+            let newMode: VimMode = key == "v" ? .visual : .visualLine
+            if mode == newMode { leaveVisual() }
+            else { mode = newMode; selectVisual(in: buffer) }
+            return
+        }
+        if ["y", "d", "x", "c"].contains(key) {
+            let range = selectedRange()
+            yank = buffer.substring(with: range)
+            yankIsLine = mode == .visualLine
+            if yankIsLine && yank.last?.isNewline != true { yank += "\n" }
+            leaveVisual()
+            if key == "y" {
+                go(to: range.location)
+            } else {
+                breakUndoCoalescing()
+                insertText("", replacementRange: range)
+                if key == "c" { startInsert() }
+            }
+            return
+        }
+
+        let oldPending = pendingKey
+        pendingKey = nil
+        if key == "g" {
+            if oldPending == "g" {
+                visualHead = 0
+                selectVisual(in: buffer)
+            } else {
+                pendingKey = "g"
+            }
+            return
+        }
+
+        let selection = selectedRange()
+        go(to: cursor)
+        if move(key, in: buffer, from: cursor, bounds: bounds) {
+            visualHead = selectedRange().location
+            selectVisual(in: buffer)
+        } else {
+            setSelectedRange(selection)
+        }
+    }
+
+    private func selectVisual(in buffer: NSString) {
+        guard let anchor = visualAnchor, let head = visualHead else { return }
+        let first = min(anchor, head)
+        let last = max(anchor, head)
+        let start = mode == .visualLine ? lineBounds(in: buffer, at: first).start : first
+        let end: Int
+        if mode == .visualLine {
+            end = lineBounds(in: buffer, at: last).end
+        } else if last < buffer.length {
+            end = NSMaxRange(buffer.rangeOfComposedCharacterSequence(at: last))
+        } else {
+            end = buffer.length
+        }
+        setSelectedRange(NSRange(location: start, length: end - start))
+        scrollRangeToVisible(NSRange(location: head, length: 0))
+    }
+
+    private func leaveVisual() {
+        let head = visualHead ?? selectedRange().location
+        visualAnchor = nil
+        visualHead = nil
+        mode = .normal
+        go(to: min(head, (string as NSString).length))
+    }
+
     private func startInsert() {
         breakUndoCoalescing()
         mode = .insert
@@ -200,6 +326,18 @@ final class VimTextView: NSTextView {
         let range = NSRange(location: location, length: 0)
         setSelectedRange(range)
         scrollRangeToVisible(range)
+    }
+
+    private func yankLine(_ bounds: LineBounds, delete: Bool) {
+        let buffer = string as NSString
+        let range = NSRange(location: bounds.start, length: bounds.end - bounds.start)
+        let line = buffer.substring(with: range)
+        yank = line.last?.isNewline == true ? line : line + "\n"
+        yankIsLine = true
+        if delete, range.length > 0 {
+            breakUndoCoalescing()
+            insertText("", replacementRange: range)
+        }
     }
 
     private func nextWord(in buffer: NSString, from location: Int) -> Int {
@@ -213,5 +351,63 @@ final class VimTextView: NSTextView {
             index = NSMaxRange(range)
         }
         return index
+    }
+
+    override func setSelectedRange(_ charRange: NSRange) {
+        super.setSelectedRange(charRange)
+        if vimEnabled { needsDisplay = true }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { needsDisplay = true }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted {
+            if mode.isVisual { leaveVisual() }
+            needsDisplay = true
+        }
+        return accepted
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if mode.isVisual { leaveVisual() }
+        super.mouseDown(with: event)
+        if vimEnabled { needsDisplay = true }
+    }
+
+    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn: Bool) {
+        if !vimEnabled || mode == .insert {
+            super.drawInsertionPoint(in: rect, color: color, turnedOn: turnedOn)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard vimEnabled, mode != .insert, window?.firstResponder === self,
+              let container = textContainer, let manager = layoutManager else { return }
+        let buffer = string as NSString
+        let position = min(visualHead ?? selectedRange().location, buffer.length)
+        let rect: NSRect
+        if position < buffer.length {
+            let glyph = manager.glyphIndexForCharacter(at: position)
+            rect = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+        } else if manager.extraLineFragmentTextContainer == container {
+            rect = manager.extraLineFragmentUsedRect
+        } else if buffer.length > 0 {
+            let glyph = manager.glyphIndexForCharacter(at: buffer.length - 1)
+            let last = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+            rect = NSRect(x: last.maxX, y: last.minY, width: 7, height: last.height)
+        } else {
+            rect = NSRect(x: 0, y: 0, width: 7, height: 17)
+        }
+        let origin = textContainerOrigin
+        let block = NSRect(x: origin.x + rect.minX, y: origin.y + rect.minY + 1,
+                           width: min(15, max(7, rect.width)), height: max(14, rect.height - 2))
+        NSColor.labelColor.withAlphaComponent(mode.isVisual ? 0.55 : 0.41).setFill()
+        NSBezierPath(roundedRect: block, xRadius: 1, yRadius: 1).fill()
     }
 }
