@@ -43,25 +43,42 @@ private struct PlaygroundView: View {
                 if workspace.hasChanges {
                     Text("Facts changed. Generate again to update the outline.")
                 }
-                let selection = workspace.selection
-                Picker("Opening", selection: Binding(get: { workspace.selection }, set: workspace.choose)) {
-                    ForEach(OpeningStyle.allCases) { style in
-                        Text(style.title).tag(style)
+                Toggle("Side by side", isOn: $workspace.isComparing)
+                HStack(alignment: .top, spacing: 16) {
+                    preview(outlines, selection: Binding(get: { workspace.selection }, set: workspace.choose))
+                    if workspace.isComparing {
+                        Divider()
+                        preview(outlines, selection: Binding(get: { workspace.comparisonSelection },
+                                                              set: workspace.chooseComparison))
                     }
                 }
-                .pickerStyle(.segmented)
-                Text(outlines[selection].hook).font(.title2)
-                ScrollView {
-                    BeatList(beats: outlines.beats(for: selection))
-                }
-                let hook = outlines[selection].hook
-                HStack {
-                    ShareLink("Share outline", item: outlines.clipboardText(for: selection, hook: hook))
-                    ShareLink("Share Markdown", item: outlines.markdown(for: selection, hook: hook))
-                }
-                .disabled(!workspace.canCopy)
             }
         }
         .padding()
+    }
+
+    private func preview(_ outlines: OutlineSet, selection: Binding<OpeningStyle>) -> some View {
+        let style = selection.wrappedValue
+        return VStack(alignment: .leading) {
+            Picker("Opening", selection: selection) {
+                ForEach(OpeningStyle.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            Text(outlines[style].hook).font(.title2)
+            ScrollView {
+                BeatList(beats: outlines.beats(for: style))
+            }
+            HStack {
+                Button("Copy") { workspace.copyOutline(for: style) }
+                Button("Copy opening") { workspace.copyOpening(for: style) }
+                Button("Save Markdown") { workspace.saveOutline(for: style) }
+                if let feedback = workspace.feedback, feedback.style == style {
+                    Text(feedback.message)
+                }
+            }
+            .disabled(!workspace.canCopy)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
