@@ -2,13 +2,19 @@ import SwiftUI
 
 struct BeatList: View {
     let beats: [StoryBeat]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 7) {
-            ForEach(Array(beats.enumerated()), id: \.element.id) { index, beat in
+        let order = beats.map(\.id)
+        let sourceRows = beats.enumerated().sorted { $0.element.id < $1.element.id }
+        StoryBeatOrderLayout(order: order) {
+            ForEach(sourceRows, id: \.element.id) { index, beat in
                 OutlineBeatRow(index: index, beat: beat)
+                    .zIndex(index == 0 ? 1 : 0)
+                    .accessibilitySortPriority(Double(beats.count - index))
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: order)
     }
 }
 
@@ -72,5 +78,78 @@ enum WorkspaceSurface {
         default:
             .white
         }
+    }
+}
+
+// Each pair records whether one fact precedes another. Interpolating these
+// weights moves a row between its measured offsets, even when facts wrap.
+struct BeatPlacement: VectorArithmetic {
+    private static let width = 8
+    private var weights = SIMD64<Double>(repeating: 0)
+
+    static let zero = Self()
+
+    private init() {}
+
+    init(order: [Int]) {
+        for (index, factID) in order.enumerated() {
+            for precedingID in order.prefix(index) {
+                weights[(factID - 1) * Self.width + precedingID - 1] = 1
+            }
+        }
+    }
+
+    func offset(for index: Int, rowExtents: [CGFloat]) -> CGFloat {
+        rowExtents.enumerated().reduce(CGFloat.zero) { offset, row in
+            offset + row.element * weights[index * Self.width + row.offset]
+        }
+    }
+
+    static func + (left: Self, right: Self) -> Self {
+        var result = left
+        result.weights += right.weights
+        return result
+    }
+
+    static func - (left: Self, right: Self) -> Self {
+        var result = left
+        result.weights -= right.weights
+        return result
+    }
+
+    mutating func scale(by rhs: Double) {
+        weights *= SIMD64(repeating: rhs)
+    }
+
+    var magnitudeSquared: Double { (weights * weights).sum() }
+}
+
+struct StoryBeatOrderLayout: Layout {
+    var animatableData: BeatPlacement
+    private let gap: CGFloat = 7
+
+    init(order: [Int]) {
+        animatableData = BeatPlacement(order: order)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let extents = rowExtents(subviews, width: width)
+        return CGSize(width: width, height: max(0, extents.reduce(0, +) - gap))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        // The views are kept in source-ID order. Only their positions change.
+        let extents = rowExtents(subviews, width: bounds.width)
+        for (index, subview) in subviews.enumerated() {
+            subview.place(at: CGPoint(x: bounds.minX, y: bounds.minY +
+                                      animatableData.offset(for: index, rowExtents: extents)),
+                          anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: nil))
+        }
+    }
+
+    private func rowExtents(_ subviews: Subviews, width: CGFloat) -> [CGFloat] {
+        let proposal = ProposedViewSize(width: width, height: nil)
+        return subviews.map { $0.sizeThatFits(proposal).height + gap }
     }
 }
