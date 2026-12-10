@@ -24,7 +24,7 @@ struct SourceEditor: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = EditorScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -45,14 +45,36 @@ struct SourceEditor: NSViewRepresentable {
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false
         editor.isAutomaticSpellingCorrectionEnabled = false
+        editor.textColor = .labelColor
+        editor.insertionPointColor = .labelColor
+        editor.selectedTextAttributes[.backgroundColor] = NSColor.labelColor.withAlphaComponent(0.20)
+        editor.font = .systemFont(ofSize: 14)
+        editor.textContainerInset = NSSize(width: 12, height: 15)
+        editor.textContainer?.lineFragmentPadding = 0
         editor.textContainer?.widthTracksTextView = true
+        editor.defaultParagraphStyle = paragraphStyle
+        editor.typingAttributes = [.font: NSFont.systemFont(ofSize: 14),
+                                   .foregroundColor: NSColor.labelColor,
+                                   .paragraphStyle: paragraphStyle]
         editor.autoresizingMask = [.width]
         editor.isVerticallyResizable = true
         editor.isHorizontallyResizable = false
         editor.setAccessibilityLabel("Source Notes")
         editor.setAccessibilityHelp("Add three to eight facts, one per line")
         scroll.documentView = editor
+        let gutter = SourceFactGutter(scrollView: scroll, orientation: .verticalRuler)
+        gutter.ruleThickness = 35
+        gutter.clientView = editor
+        scroll.hasVerticalRuler = true
+        scroll.verticalRulerView = gutter
+        scroll.rulersVisible = true
         return scroll
+    }
+
+    private var paragraphStyle: NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 4
+        return style
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
@@ -64,6 +86,7 @@ struct SourceEditor: NSViewRepresentable {
             editor.moveToBeginning()
             editor.scrollRangeToVisible(NSRange(location: 0, length: 0))
             editor.breakUndoCoalescing()
+            scroll.verticalRulerView?.needsDisplay = true
         }
     }
 
@@ -77,6 +100,26 @@ struct SourceEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let editor = notification.object as? NSTextView else { return }
             parent.text = editor.string
+            editor.enclosingScrollView?.verticalRulerView?.needsDisplay = true
+        }
+    }
+}
+
+private final class EditorScrollView: NSScrollView {
+    override func reflectScrolledClipView(_ clipView: NSClipView) {
+        super.reflectScrolledClipView(clipView)
+        verticalRulerView?.needsDisplay = true
+    }
+
+    override func layout() {
+        super.layout()
+        guard let editor = documentView as? NSTextView else { return }
+        let height = contentSize.height
+        if editor.minSize.height != height {
+            editor.minSize.height = height
+        }
+        if editor.frame.height < height {
+            editor.setFrameSize(NSSize(width: contentSize.width, height: height))
         }
     }
 }
@@ -409,5 +452,51 @@ final class VimTextView: NSTextView {
                            width: min(15, max(7, rect.width)), height: max(14, rect.height - 2))
         NSColor.labelColor.withAlphaComponent(mode.isVisual ? 0.55 : 0.41).setFill()
         NSBezierPath(roundedRect: block, xRadius: 1, yRadius: 1).fill()
+    }
+}
+
+private final class SourceFactGutter: NSRulerView {
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let editor = clientView as? NSTextView, let manager = editor.layoutManager,
+              let container = editor.textContainer else { return }
+        manager.ensureLayout(for: container)
+        let notes = editor.string
+        let origin = editor.textContainerOrigin
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        var id = 0
+
+        notes.enumerateSubstrings(in: notes.startIndex..<notes.endIndex, options: .byLines) { line, range, _, _ in
+            guard let line, !line.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+            id += 1
+            let characters = NSRange(range, in: notes)
+            let firstGlyph = manager.glyphIndexForCharacter(at: characters.location)
+            let lastGlyph = manager.glyphIndexForCharacter(at: NSMaxRange(characters) - 1)
+            var firstLineRange = NSRange()
+            let firstLine = manager.lineFragmentUsedRect(forGlyphAt: firstGlyph, effectiveRange: &firstLineRange)
+            let secondGlyph = NSMaxRange(firstLineRange)
+            let centerY: CGFloat
+            if secondGlyph <= lastGlyph {
+                let secondLine = manager.lineFragmentUsedRect(forGlyphAt: secondGlyph, effectiveRange: nil)
+                centerY = (firstLine.midY + secondLine.midY) / 2
+            } else {
+                centerY = firstLine.midY
+            }
+            let point = self.convert(NSPoint(x: 0, y: origin.y + centerY), from: editor)
+            let marker = NSRect(x: 12, y: point.y - 11.5, width: 23, height: 23)
+            guard dirtyRect.intersects(marker) else { return }
+            let ink = FactIdentity.ink(for: id, dark: isDark)
+            FactIdentity.fill(for: id, dark: isDark).setFill()
+            NSBezierPath(ovalIn: marker).fill()
+
+            let label = NSAttributedString(string: FactIdentity.label(for: id), attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 9, weight: .semibold),
+                .foregroundColor: ink
+            ])
+            let size = label.size()
+            label.draw(at: NSPoint(x: marker.midX - size.width / 2, y: marker.midY - size.height / 2))
+
+        }
     }
 }
