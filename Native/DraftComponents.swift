@@ -1,5 +1,30 @@
 import SwiftUI
 
+struct DraftOpeningPanel<Content: View>: View {
+    let style: OpeningStyle?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: style?.symbol ?? "quote.opening")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 15, height: 19)
+                    .accessibilityHidden(true)
+                Text(style.map { "\($0.cardTitle) opening" } ?? "Opening Line")
+                    .font(.system(size: 13, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .foregroundStyle(.primary)
+
+            content
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .padding(19)
+        .background(Color.primary.opacity(0.065), in: .rect(cornerRadius: 13))
+    }
+}
+
 struct BeatList: View {
     let beats: [StoryBeat]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
