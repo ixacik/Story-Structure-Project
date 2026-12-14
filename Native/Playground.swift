@@ -1,13 +1,107 @@
 import SwiftUI
 
-@main
 struct PlaygroundApp: App {
     private let workspace = Workspace()
 
     var body: some Scene {
         Window("Story Structure Playground", id: "playground") {
             PlaygroundView(workspace: workspace)
-                .frame(minWidth: 1020, minHeight: 560)
+                .frame(minWidth: 1280, minHeight: 750)
+                .preferredColorScheme(CommandLine.arguments.contains("--light") ? .light : .dark)
+                .task {
+                    try? await Task.sleep(for: .milliseconds(260))
+                    if let window = NSApp.windows.first(where: { $0.canBecomeKey }),
+                       let screen = window.screen ?? NSScreen.main {
+                        let visible = screen.visibleFrame
+                        let width: CGFloat = 1340
+                        let height: CGFloat = 814
+                        window.setFrame(NSRect(x: visible.midX - width / 2, y: visible.midY - height / 2,
+                                               width: width, height: height), display: true)
+                    }
+                    guard CommandLine.arguments.contains("--sample") else { return }
+                    workspace.source = ""
+                    workspace.showExample()
+                    workspace.isComparing = CommandLine.arguments.contains("--compare")
+                    guard CommandLine.arguments.contains("--movie") else { return }
+                    try? await Task.sleep(for: .seconds(4.0))
+                    workspace.choose(.result)
+                    try? await Task.sleep(for: .seconds(1.25))
+                    workspace.choose(.misconception)
+                    try? await Task.sleep(for: .seconds(1.25))
+                    workspace.choose(.question)
+                    try? await Task.sleep(for: .seconds(1.45))
+                    workspace.choose(.result)
+                }
+        }
+        .defaultSize(width: 1240, height: 770)
+        .defaultPosition(.center)
+        .windowResizability(.contentMinSize)
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .commands {
+            CommandMenu("Editor") {
+                Toggle("Vim Mode", isOn: Binding(get: { workspace.vimEnabled }, set: { workspace.vimEnabled = $0 }))
+            }
+            CommandMenu("Outline") {
+                if workspace.isGenerating {
+                    Button("Cancel Generation", action: workspace.cancelGeneration)
+                        .keyboardShortcut(.escape, modifiers: [])
+                } else {
+                    Button("Generate Openings", action: workspace.generateOpenings)
+                        .keyboardShortcut(.return)
+                }
+
+                Button("Copy Outline", action: workspace.copyOutline)
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .disabled(!workspace.canCopy)
+
+                Button("Copy Opening", action: workspace.copyOpening)
+                    .keyboardShortcut("c", modifiers: [.command, .option])
+                    .disabled(!workspace.canCopy)
+
+                Button("Save Outline as Markdown…", action: workspace.saveOutline)
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(!workspace.canCopy)
+
+                Divider()
+
+                Toggle("Side-by-Side View", isOn: Binding(
+                    get: { workspace.isComparing },
+                    set: { workspace.isComparing = $0 }
+                ))
+                .disabled(workspace.outlines == nil || workspace.isGenerating)
+
+                ForEach(OpeningStyle.allCases) { style in
+                    Button(style.title) { workspace.choose(style) }
+                        .keyboardShortcut(KeyEquivalent(Character(style.shortcut)))
+                        .disabled(workspace.outlines == nil || workspace.isGenerating)
+                }
+
+                Divider()
+
+                Button("Try the Tides Example", action: workspace.showExample)
+                    .disabled(!workspace.canShowExample)
+            }
+        }
+    }
+}
+
+@main
+enum EntryPoint {
+    @MainActor static func main() async {
+        if CommandLine.arguments.contains("--stdin") {
+            do {
+                let input = FileHandle.standardInput.readDataToEndOfFile()
+                let facts = try JSONDecoder().decode([String].self, from: input)
+                let response = try await generate(facts)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                FileHandle.standardOutput.write(try encoder.encode(response))
+            } catch {
+                FileHandle.standardError.write(Data("\(error)\n".utf8))
+                exit(1)
+            }
+        } else {
+            PlaygroundApp.main()
         }
     }
 }
