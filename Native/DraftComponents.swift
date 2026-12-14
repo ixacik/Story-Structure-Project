@@ -25,24 +25,6 @@ struct DraftOpeningPanel<Content: View>: View {
     }
 }
 
-struct BeatList: View {
-    let beats: [StoryBeat]
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let order = beats.map(\.id)
-        let sourceRows = beats.enumerated().sorted { $0.element.id < $1.element.id }
-        StoryBeatOrderLayout(order: order) {
-            ForEach(sourceRows, id: \.element.id) { index, beat in
-                OutlineBeatRow(index: index, beat: beat)
-                    .zIndex(index == 0 ? 1 : 0)
-                    .accessibilitySortPriority(Double(beats.count - index))
-            }
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: order)
-    }
-}
-
 struct OutlineBeatRow: View {
     let index: Int
     let beat: StoryBeat
@@ -95,16 +77,6 @@ struct OutlineBeatRow: View {
     }
 }
 
-enum WorkspaceSurface {
-    static func elevated(in scheme: ColorScheme) -> Color {
-        switch scheme {
-        case .dark:
-            Color(nsColor: .windowBackgroundColor).mix(with: .white, by: 0.075)
-        default:
-            .white
-        }
-    }
-}
 
 // Each pair records whether one fact precedes another. Interpolating these
 // weights moves a row between its measured offsets, even when facts wrap.

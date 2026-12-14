@@ -26,6 +26,36 @@ private struct PlaygroundView: View {
                 .frame(minWidth: 500, idealWidth: 780, maxWidth: .infinity, maxHeight: .infinity)
                 .layoutPriority(1)
         }
+        .tint(.primary)
+        .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                HStack(spacing: 8) {
+                    Image(systemName: "list.bullet.indent")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 18, height: 20)
+                        .accessibilityHidden(true)
+                    Text("Story Structure")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+            }
+            .sharedBackgroundVisibility(.hidden)
+
+        }
+        .onChange(of: workspace.notice) { _, notice in
+            if let notice { AccessibilityNotification.Announcement(notice).post() }
+        }
+        .onChange(of: workspace.isGenerating) { _, isGenerating in
+            if isGenerating { AccessibilityNotification.Announcement("Generating openings").post() }
+        }
+        .task(id: workspace.copyCount) {
+            guard workspace.feedback != nil else { return }
+            do {
+                try await Task.sleep(for: .seconds(2))
+                workspace.clearCopyFeedback()
+            } catch { }
+        }
     }
 
     private var sourcePane: some View {
@@ -114,38 +144,121 @@ private struct PlaygroundView: View {
     private var cardStroke: Color { Color(nsColor: .separatorColor).opacity(0.65) }
 
     private var resultsPane: some View {
-        VStack {
-            HStack {
-                if workspace.isGenerating {
-                    Button("Cancel", action: workspace.cancelGeneration)
-                } else {
-                    Button("Generate openings", action: workspace.generateOpenings)
-                    if workspace.canShowExample {
-                        Button("Try the Tides Example", action: workspace.showExample)
-                    }
-                    if workspace.outlines != nil {
-                        Toggle("Side by side", isOn: $workspace.isComparing)
-                    }
-                }
-            }
+        ScrollViewReader { reader in
             ScrollView {
-                if workspace.isGenerating {
-                    GenerationSkeleton(facts: workspace.facts)
-                } else if let outlines = workspace.outlines {
-                    if workspace.isComparing {
-                        sideBySide(outlines)
+                VStack(alignment: .leading, spacing: 22) {
+                    resultsHeader.id("workspace-top")
+
+                    if workspace.isGenerating {
+                        GenerationSkeleton(facts: workspace.facts)
+                            .transition(.opacity)
+                    } else if let outlines = workspace.outlines {
+                        if workspace.isComparing {
+                            sideBySide(outlines)
+                                .transition(.opacity)
+                        } else {
+                            VStack(alignment: .leading, spacing: 20) {
+                                openingComparison(outlines)
+                                outlinePreview(outlines)
+                            }
+                            .transition(.opacity)
+                        }
                     } else {
-                        openingComparison(outlines)
-                        outlinePreview(outlines)
+                        emptyState.transition(.opacity)
                     }
                 }
+                .frame(maxWidth: 970)
+                .padding(.horizontal, 30)
+                .padding(.vertical, 26)
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .onChange(of: workspace.isGenerating) { _, isGenerating in
+                if isGenerating { reader.scrollTo("workspace-top", anchor: .top) }
             }
         }
-        .padding()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: workspace.isGenerating)
+        .animation(openingChangeAnimation, value: workspace.selection)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var openingChangeAnimation: Animation? {
         reduceMotion ? nil : .easeOut(duration: 0.20)
+    }
+
+    private var resultsHeader: some View {
+        HStack(spacing: 16) {
+            Group {
+                if workspace.isGenerating {
+                    Label {
+                        Text("Finding your opening")
+                    } icon: {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 21, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                    }
+                } else if workspace.outlines?.isExample == true {
+                    Label("Tides example", systemImage: "water.waves")
+                } else {
+                    Text(workspace.outlines == nil ? "Choose an opening" : "Your outline")
+                }
+            }
+            .font(.system(size: 28, weight: .semibold))
+            .tracking(-0.5)
+            .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if workspace.isGenerating {
+                Button("Cancel", action: workspace.cancelGeneration)
+                    .controlSize(.regular)
+                    .pointerStyle(.link)
+            } else {
+                if workspace.outlines != nil {
+                    Toggle(isOn: $workspace.isComparing) {
+                        Label("Compare", systemImage: "rectangle.split.2x1")
+                    }
+                    .toggleStyle(.button)
+                    .labelStyle(.titleAndIcon)
+                    .controlSize(.large)
+                    .pointerStyle(.link)
+                    .help("Compare two outlines side by side")
+                }
+                Button(action: workspace.generateOpenings) {
+                    Label("Generate Openings", systemImage: "arrow.right")
+                        .foregroundStyle(colorScheme == .dark ? .black : .white)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(colorScheme == .dark ? .white : .black)
+                .controlSize(.large)
+                .pointerStyle(.link)
+                .help("Generate Openings (⌘↩)")
+            }
+        }
+        .frame(minHeight: 34)
+    }
+
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Start with the facts you want to get across.")
+                .font(.system(size: 24, weight: .semibold))
+                .tracking(-0.4)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Compare three ways to begin, then copy your draft outline.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if workspace.canShowExample {
+                Button(action: workspace.showExample) {
+                    Label("Try the Tides Example", systemImage: "water.waves")
+                }
+                .pointerStyle(.link)
+                .padding(.top, 6)
+            }
+        }
+        .padding(.vertical, 28)
+        .padding(.horizontal, 22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardFill, in: .rect(cornerRadius: 14))
     }
 
     private func openingComparison(_ outlines: OutlineSet) -> some View {
@@ -178,13 +291,13 @@ private struct PlaygroundView: View {
         let right = workspace.comparisonSelection
         return VStack(alignment: .leading, spacing: 14) {
             outlineNotice(outlines)
-            HStack(alignment: .top, spacing: 14) {
+            OpeningComparisonLayout(spacing: 14) {
                 comparisonOpening(outlines, style: left, title: "Left opening",
                                   selection: Binding(get: { workspace.selection }, set: workspace.choose))
                 comparisonOpening(outlines, style: right, title: "Right opening",
                                   selection: Binding(get: { workspace.comparisonSelection }, set: workspace.chooseComparison))
             }
-            HStack(alignment: .top, spacing: 14) {
+            OpeningComparisonLayout(spacing: 14) {
                 storyBeats(outlines, style: left, compact: true)
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("Left outline")
@@ -249,19 +362,118 @@ private struct PlaygroundView: View {
     }
 
     private func storyBeats(_ outlines: OutlineSet, style: OpeningStyle, compact: Bool) -> some View {
-        VStack(alignment: .leading) {
-            HStack {
-                Button(compact ? "Copy" : "Copy Outline") { workspace.copyOutline(for: style) }
-                Menu("More") {
-                    Button("Copy opening") { workspace.copyOpening(for: style) }
-                    Button("Save Markdown") { workspace.saveOutline(for: style) }
-                }
+        VStack(alignment: .leading, spacing: compact ? 10 : 16) {
+            HStack(spacing: 8) {
+                Label("Story Beats", systemImage: "list.bullet.indent")
+                    .font(.system(size: compact ? 14 : 16, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                    .fixedSize()
+                Spacer(minLength: 3)
                 if let feedback = workspace.feedback, feedback.style == style {
-                    Text(feedback.message)
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(.secondary)
+                        .help(feedback.message)
+                        .accessibilityHidden(true)
+                }
+                Button {
+                    workspace.copyOutline(for: style)
+                } label: {
+                    Label(compact ? "Copy" : "Copy Outline", systemImage: "document.on.document")
+                }
+                .buttonStyle(.bordered)
+                .disabled(!workspace.canCopy)
+                .pointerStyle(workspace.canCopy ? .link : nil)
+                .help(compact ? "Copy \(style.title) outline" : "Copy Outline (⇧⌘C)")
+                .accessibilityLabel(compact ? "Copy \(style.title) outline" : "Copy Outline")
+
+                Menu {
+                    Button {
+                        workspace.copyOpening(for: style)
+                    } label: {
+                        Label("Copy Opening", systemImage: "quote.opening")
+                    }
+                    Button {
+                        workspace.saveOutline(for: style)
+                    } label: {
+                        Label("Save as Markdown…", systemImage: "arrow.down.document")
+                    }
+                } label: {
+                    Label("More Outline Actions", systemImage: "ellipsis")
+                        .labelStyle(.iconOnly)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .disabled(!workspace.canCopy)
+                .pointerStyle(workspace.canCopy ? .link : nil)
+            }
+            .frame(minHeight: 26)
+            .padding(.top, 1)
+
+            let beats = outlines.beats(for: style)
+            let order = beats.map(\.id)
+            let sourceRows = beats.enumerated().sorted { $0.element.id < $1.element.id }
+            StoryBeatOrderLayout(order: order) {
+                ForEach(sourceRows, id: \.element.id) { index, beat in
+                    OutlineBeatRow(index: index, beat: beat, compact: compact)
+                        .zIndex(index == 0 ? 1 : 0)
+                        .accessibilitySortPriority(Double(beats.count - index))
                 }
             }
-            .disabled(!workspace.canCopy)
-            BeatList(beats: outlines.beats(for: style))
+            .animation(openingChangeAnimation, value: order)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+}
+
+struct OpeningComparisonLayout: Layout {
+    var spacing: CGFloat = 8
+
+    private func columns(for width: CGFloat, count: Int) -> Int {
+        width >= 172 * CGFloat(count) + spacing * CGFloat(count - 1) ? max(1, count) : 1
+    }
+
+    private func columnWidth(_ width: CGFloat, columns: Int) -> CGFloat {
+        (width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 640
+        let columns = columns(for: width, count: subviews.count)
+        let itemWidth = columnWidth(width, columns: columns)
+        let itemProposal = ProposedViewSize(width: itemWidth, height: nil)
+        let heights = subviews.map { $0.sizeThatFits(itemProposal).height }
+
+        let height = columns == 1
+            ? heights.reduce(0, +) + spacing * CGFloat(max(0, subviews.count - 1))
+            : heights.max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let columns = columns(for: bounds.width, count: subviews.count)
+        let itemWidth = columnWidth(bounds.width, columns: columns)
+        var x = bounds.minX
+        var y = bounds.minY
+
+        for subview in subviews {
+            let itemHeight = columns == 1
+                ? subview.sizeThatFits(ProposedViewSize(width: itemWidth, height: nil)).height
+                : bounds.height
+            subview.place(at: CGPoint(x: x, y: y), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: itemWidth, height: itemHeight))
+            if columns == 1 { y += itemHeight + spacing }
+            else { x += itemWidth + spacing }
+        }
+    }
+}
+
+enum WorkspaceSurface {
+    static func elevated(in scheme: ColorScheme) -> Color {
+        switch scheme {
+        case .dark:
+            Color(nsColor: .windowBackgroundColor).mix(with: .white, by: 0.075)
+        default:
+            .white
         }
     }
 }
