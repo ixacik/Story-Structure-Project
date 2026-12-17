@@ -219,7 +219,7 @@ private struct PlaygroundView: View {
                     resultsHeader.id("workspace-top")
 
                     if workspace.isGenerating {
-                        GenerationSkeleton(facts: workspace.facts)
+                        GenerationSkeleton(facts: workspace.facts, comparing: workspace.isComparing)
                             .transition(.opacity)
                     } else if let outlines = workspace.outlines {
                         if workspace.isComparing {
