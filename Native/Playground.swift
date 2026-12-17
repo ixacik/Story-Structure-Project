@@ -6,32 +6,7 @@ struct PlaygroundApp: App {
     var body: some Scene {
         Window("Story Structure Playground", id: "playground") {
             PlaygroundView(workspace: workspace)
-                .frame(minWidth: 1280, minHeight: 750)
-                .preferredColorScheme(CommandLine.arguments.contains("--light") ? .light : .dark)
-                .task {
-                    try? await Task.sleep(for: .milliseconds(260))
-                    if let window = NSApp.windows.first(where: { $0.canBecomeKey }),
-                       let screen = window.screen ?? NSScreen.main {
-                        let visible = screen.visibleFrame
-                        let width: CGFloat = 1340
-                        let height: CGFloat = 814
-                        window.setFrame(NSRect(x: visible.midX - width / 2, y: visible.midY - height / 2,
-                                               width: width, height: height), display: true)
-                    }
-                    guard CommandLine.arguments.contains("--sample") else { return }
-                    workspace.source = ""
-                    workspace.showExample()
-                    workspace.isComparing = CommandLine.arguments.contains("--compare")
-                    guard CommandLine.arguments.contains("--movie") else { return }
-                    try? await Task.sleep(for: .seconds(4.0))
-                    workspace.choose(.result)
-                    try? await Task.sleep(for: .seconds(1.25))
-                    workspace.choose(.misconception)
-                    try? await Task.sleep(for: .seconds(1.25))
-                    workspace.choose(.question)
-                    try? await Task.sleep(for: .seconds(1.45))
-                    workspace.choose(.result)
-                }
+                .frame(minWidth: 1020, minHeight: 560)
         }
         .defaultSize(width: 1240, height: 770)
         .defaultPosition(.center)
@@ -356,12 +331,105 @@ private struct PlaygroundView: View {
     }
 
     private func openingComparison(_ outlines: OutlineSet) -> some View {
-        Picker("Opening", selection: Binding(get: { workspace.selection }, set: workspace.choose)) {
-            ForEach(OpeningStyle.allCases) { option in
-                Text(option.title).tag(option)
+        OpeningComparisonLayout {
+            ForEach(OpeningStyle.allCases) { style in
+                openingOption(style, outlines: outlines)
             }
         }
-        .pickerStyle(.segmented)
+        .padding(10)
+        .background {
+            GeneratedColorWash()
+                .mask {
+                    RoundedRectangle(cornerRadius: 26)
+                        .padding(4)
+                        .blur(radius: 9)
+                }
+                .clipShape(.rect(cornerRadius: 22))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Compare openings")
+    }
+
+    private func openingOption(_ style: OpeningStyle, outlines: OutlineSet) -> some View {
+        let selected = workspace.selection == style
+        let firstID = outlines[style].factOrder.first ?? 1
+        let firstFact = outlines.facts[firstID - 1]
+        let factLabel = FactIdentity.label(for: firstID)
+        return Button {
+            workspace.choose(style)
+        } label: {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 7) {
+                    Image(systemName: style.symbol)
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 14)
+                        .accessibilityHidden(true)
+                    Text(style.cardTitle)
+                        .font(.callout.weight(.medium))
+                    Spacer(minLength: 0)
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(height: 17)
+                .foregroundStyle(selected ? .primary : .secondary)
+
+                Text(outlines[style].hook)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 0)
+
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "arrow.turn.down.right")
+                        .font(.system(size: 9, weight: .medium))
+                        .accessibilityHidden(true)
+                    Text(factLabel)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .fixedSize()
+                    Text(firstFact)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(colorScheme == .dark ? Color.secondary : Color.primary.opacity(0.79))
+            }
+            .padding(15)
+            .frame(maxWidth: .infinity, minHeight: 156, maxHeight: .infinity, alignment: .topLeading)
+            .background {
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(.thinMaterial)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(.white.opacity(colorScheme == .dark ? 0.10 : 0.21))
+                    }
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.primary.opacity(0.13))
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 16)
+                        .strokeBorder(Color.primary.opacity(0.72), lineWidth: 1.15)
+                        .matchedGeometryEffect(id: "opening-ring", in: openingSelection)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(.rect(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .accessibilityLabel("\(style.title). \(outlines[style].hook) First fact \(factLabel): \(firstFact)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help("\(style.title) (⌘\(style.shortcut))\n\(outlines[style].hook)\nFirst fact \(factLabel): \(firstFact)")
     }
 
     private func outlinePreview(_ outlines: OutlineSet) -> some View {
@@ -558,6 +626,47 @@ struct OpeningComparisonLayout: Layout {
             if columns == 1 { y += itemHeight + spacing }
             else { x += itemWidth + spacing }
         }
+    }
+}
+
+struct GeneratedColorWash: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    private static let grain: NSImage? = Bundle.main.url(forResource: "Grain", withExtension: "png")
+        .flatMap { NSImage(contentsOf: $0) }
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        ZStack {
+            if dark {
+                LinearGradient(colors: [
+                    Color(red: 0.71, green: 0.37, blue: 0.93),
+                    Color(red: 0.37, green: 0.58, blue: 0.98),
+                    Color(red: 0.32, green: 0.79, blue: 0.84)
+                ], startPoint: UnitPoint(x: 0.12, y: 0), endPoint: UnitPoint(x: 0.87, y: 1))
+                RadialGradient(colors: [Color(red: 1.0, green: 0.48, blue: 0.57), .clear],
+                               center: UnitPoint(x: 0.08, y: 0.9), startRadius: 8, endRadius: 230)
+                RadialGradient(colors: [Color(red: 1.0, green: 0.75, blue: 0.46), .clear],
+                               center: UnitPoint(x: 0.92, y: 0.12), startRadius: 4, endRadius: 170)
+            } else {
+                LinearGradient(colors: FactIdentity.lightWash.map { Color(nsColor: $0) },
+                               startPoint: .leading, endPoint: .trailing)
+            }
+        }
+        .padding(-18)
+        .blur(radius: 17)
+        .saturation(dark ? 0.82 : 1)
+        .opacity(dark ? 0.48 : 0.77)
+        .overlay {
+            if let grain = Self.grain {
+                Image(nsImage: grain)
+                    .resizable()
+                    .interpolation(.none)
+                    .blendMode(.softLight)
+                    .opacity(colorScheme == .dark ? 0.23 : 0.33)
+            }
+        }
+        .drawingGroup()
     }
 }
 

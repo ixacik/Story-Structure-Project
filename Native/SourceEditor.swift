@@ -20,6 +20,7 @@ struct SourceEditor: NSViewRepresentable {
     @Binding var text: String
     var vimEnabled: Bool
     @Binding var mode: VimMode
+    @Environment(\.isEnabled) private var isEnabled
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -80,6 +81,12 @@ struct SourceEditor: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let editor = scroll.documentView as? VimTextView else { return }
         context.coordinator.parent = self
+        if editor.isEditable != isEnabled {
+            if !isEnabled, editor.window?.firstResponder === editor {
+                editor.window?.makeFirstResponder(nil)
+            }
+            editor.isEditable = isEnabled
+        }
         editor.vimEnabled = vimEnabled
         if editor.string != text {
             editor.string = text
