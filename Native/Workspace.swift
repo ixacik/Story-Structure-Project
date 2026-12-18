@@ -17,7 +17,6 @@ final class Workspace {
 
     private(set) var outlines: OutlineSet?
     private(set) var selection: OpeningStyle = .question
-    private(set) var comparisonSelection: OpeningStyle = .result
     var isComparing = false {
         didSet { feedback = nil }
     }
@@ -44,6 +43,7 @@ final class Workspace {
     var isGenerating: Bool { requestID != nil }
     var hasChanges: Bool { outlines.map { $0.facts != facts } ?? false }
     var canCopy: Bool { outlines != nil && !hasChanges && !isGenerating }
+    var canChooseOpening: Bool { outlines != nil && !isGenerating }
     var canShowExample: Bool { !isGenerating && (facts.isEmpty || facts == TidesExample.facts) }
 
     func showExample() {
@@ -54,20 +54,12 @@ final class Workspace {
         source = TidesExample.facts.joined(separator: "\n\n")
         outlines = example
         selection = .question
-        comparisonSelection = .result
     }
 
     func choose(_ style: OpeningStyle) {
-        guard outlines != nil, !isGenerating else { return }
-        if style == comparisonSelection { comparisonSelection = selection }
+        guard canChooseOpening else { return }
         selection = style
-        feedback = nil
-    }
-
-    func chooseComparison(_ style: OpeningStyle) {
-        guard outlines != nil, !isGenerating else { return }
-        if style == selection { selection = comparisonSelection }
-        comparisonSelection = style
+        isComparing = false
         feedback = nil
     }
 
@@ -100,7 +92,6 @@ final class Workspace {
                 }
                 let generated = try OutlineSet(facts: input, response: response)
                 selection = .question
-                comparisonSelection = .result
                 outlines = generated
             } catch {
                 guard requestID == id else { return }

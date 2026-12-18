@@ -27,28 +27,28 @@ struct PlaygroundApp: App {
 
                 Button("Copy Outline", action: workspace.copyOutline)
                     .keyboardShortcut("c", modifiers: [.command, .shift])
-                    .disabled(!workspace.canCopy)
+                    .disabled(!workspace.canCopy || workspace.isComparing)
 
                 Button("Copy Opening", action: workspace.copyOpening)
                     .keyboardShortcut("c", modifiers: [.command, .option])
-                    .disabled(!workspace.canCopy)
+                    .disabled(!workspace.canCopy || workspace.isComparing)
 
                 Button("Save Outline as Markdown…", action: workspace.saveOutline)
                     .keyboardShortcut("s", modifiers: [.command, .shift])
-                    .disabled(!workspace.canCopy)
+                    .disabled(!workspace.canCopy || workspace.isComparing)
 
                 Divider()
 
-                Toggle("Side-by-Side View", isOn: Binding(
+                Toggle("Compare All Outlines", isOn: Binding(
                     get: { workspace.isComparing },
                     set: { workspace.isComparing = $0 }
                 ))
-                .disabled(workspace.outlines == nil || workspace.isGenerating)
+                .disabled(!workspace.canChooseOpening)
 
                 ForEach(OpeningStyle.allCases) { style in
                     Button(style.title) { workspace.choose(style) }
                         .keyboardShortcut(KeyEquivalent(Character(style.shortcut)))
-                        .disabled(workspace.outlines == nil || workspace.isGenerating)
+                        .disabled(!workspace.canChooseOpening)
                 }
 
                 Divider()
@@ -86,14 +86,35 @@ private struct PlaygroundView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Namespace private var openingSelection
+    @AppStorage("SourceNotesWidth") private var sidebarWidth = 440.0
+    @GestureState private var sidebarDrag: CGFloat = 0
 
     var body: some View {
-        HSplitView {
-            sourcePane
-                .frame(minWidth: 398, idealWidth: 440, maxWidth: 540, maxHeight: .infinity)
-            resultsPane
-                .frame(minWidth: 500, idealWidth: 780, maxWidth: .infinity, maxHeight: .infinity)
-                .layoutPriority(1)
+        GeometryReader { geometry in
+            let windowWidth = geometry.size.width
+            let width = clampedSidebarWidth(sidebarWidth, in: windowWidth)
+            let visibleWidth = clampedSidebarWidth(width + sidebarDrag, in: windowWidth)
+            HStack(spacing: 0) {
+                sourcePane
+                    .frame(width: visibleWidth)
+                    .frame(width: workspace.isComparing ? 0 : visibleWidth, alignment: .trailing)
+                    .clipped()
+                    .disabled(workspace.isComparing)
+                    .allowsHitTesting(!workspace.isComparing)
+                    .accessibilityHidden(workspace.isComparing)
+
+                sidebarDivider(width: width, windowWidth: windowWidth)
+                    .frame(width: workspace.isComparing ? 0 : 1)
+                    .opacity(workspace.isComparing ? 0 : 1)
+                    .zIndex(1)
+
+                resultsPane(draftWidth: min(970, max(0, windowWidth - visibleWidth - 61)),
+                            compareWidth: min(1240, max(0, windowWidth - 60)))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+            }
+            .animation(reduceMotion ? nil : .timingCurve(0.24, 0.73, 0.28, 1, duration: 0.31),
+                       value: workspace.isComparing)
         }
         .tint(.primary)
         .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
@@ -127,6 +148,39 @@ private struct PlaygroundView: View {
         }
     }
 
+    private func clampedSidebarWidth(_ width: CGFloat, in windowWidth: CGFloat) -> CGFloat {
+        min(max(398, min(540, windowWidth - 501)), max(398, width))
+    }
+
+    private func sidebarDivider(width: CGFloat, windowWidth: CGFloat) -> some View {
+        Rectangle()
+            .fill(Color(nsColor: .separatorColor))
+            .overlay {
+                Color.clear
+                    .frame(width: 11)
+                    .contentShape(.rect)
+                    .pointerStyle(.columnResize(directions: .all))
+                    .gesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .updating($sidebarDrag) { value, drag, _ in drag = value.translation.width }
+                            .onEnded { value in
+                                sidebarWidth = clampedSidebarWidth(width + value.translation.width, in: windowWidth)
+                            }
+                    )
+            }
+            .allowsHitTesting(!workspace.isComparing)
+            .accessibilityHidden(workspace.isComparing)
+            .accessibilityLabel("Source Notes width")
+            .accessibilityValue("\(Int(width)) points")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: sidebarWidth = clampedSidebarWidth(width + 20, in: windowWidth)
+                case .decrement: sidebarWidth = clampedSidebarWidth(width - 20, in: windowWidth)
+                @unknown default: break
+                }
+            }
+    }
+
     private var sourcePane: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 0) {
@@ -152,10 +206,7 @@ private struct PlaygroundView: View {
                 Divider()
 
                 if let notice = workspace.notice {
-                    Label(notice, systemImage: "exclamationmark.circle")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    workspaceNotice(notice)
                         .padding(.horizontal, 17)
                         .padding(.top, 12)
                 }
@@ -212,31 +263,42 @@ private struct PlaygroundView: View {
     private var cardFill: Color { WorkspaceSurface.elevated(in: colorScheme) }
     private var cardStroke: Color { Color(nsColor: .separatorColor).opacity(0.65) }
 
-    private var resultsPane: some View {
+    private func resultsPane(draftWidth: CGFloat, compareWidth: CGFloat) -> some View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     resultsHeader.id("workspace-top")
 
+                    if workspace.isComparing, let notice = workspace.notice {
+                        workspaceNotice(notice)
+                    }
+
                     if workspace.isGenerating {
                         GenerationSkeleton(facts: workspace.facts, comparing: workspace.isComparing)
                             .transition(.opacity)
                     } else if let outlines = workspace.outlines {
-                        if workspace.isComparing {
-                            sideBySide(outlines)
-                                .transition(.opacity)
-                        } else {
-                            VStack(alignment: .leading, spacing: 20) {
-                                openingComparison(outlines)
-                                outlinePreview(outlines)
+                        OutlineModeLayout {
+                            if workspace.isComparing {
+                                sideBySide(outlines)
+                                    .frame(width: compareWidth)
+                                    .transition(modeTransition(offset: 12))
+                            } else {
+                                VStack(alignment: .leading, spacing: 20) {
+                                    openingComparison(outlines)
+                                    outlinePreview(outlines)
+                                }
+                                .frame(width: draftWidth)
+                                .transition(modeTransition(offset: -12))
+                                .animation(openingChangeAnimation, value: workspace.selection)
                             }
-                            .transition(.opacity)
                         }
+                        .animation(reduceMotion ? .easeOut(duration: 0.16) : nil,
+                                   value: workspace.isComparing && reduceMotion)
                     } else {
                         emptyState.transition(.opacity)
                     }
                 }
-                .frame(maxWidth: 970)
+                .frame(maxWidth: workspace.isComparing ? 1240 : 970)
                 .padding(.horizontal, 30)
                 .padding(.vertical, 26)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -245,10 +307,21 @@ private struct PlaygroundView: View {
             .onChange(of: workspace.isGenerating) { _, isGenerating in
                 if isGenerating { reader.scrollTo("workspace-top", anchor: .top) }
             }
+            .onChange(of: workspace.isComparing) { _, _ in
+                reader.scrollTo("workspace-top", anchor: .top)
+            }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: workspace.isGenerating)
-        .animation(openingChangeAnimation, value: workspace.selection)
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func modeTransition(offset: CGFloat) -> AnyTransition {
+        if reduceMotion { return .opacity }
+        return .asymmetric(
+            insertion: .offset(x: offset).combined(with: .opacity)
+                .animation(.easeOut(duration: 0.24).delay(0.055)),
+            removal: .opacity.animation(.easeOut(duration: 0.10))
+        )
     }
 
     private var openingChangeAnimation: Animation? {
@@ -275,6 +348,8 @@ private struct PlaygroundView: View {
             }
             .font(.system(size: 28, weight: .semibold))
             .tracking(-0.5)
+            .lineLimit(1)
+            .minimumScaleFactor(0.73)
             .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             if workspace.isGenerating {
@@ -284,13 +359,14 @@ private struct PlaygroundView: View {
             } else {
                 if workspace.outlines != nil {
                     Toggle(isOn: $workspace.isComparing) {
-                        Label("Compare", systemImage: "rectangle.split.2x1")
+                        Label("Compare", systemImage: "rectangle.split.3x1")
                     }
                     .toggleStyle(.button)
                     .labelStyle(.titleAndIcon)
                     .controlSize(.large)
                     .pointerStyle(.link)
-                    .help("Compare two outlines side by side")
+                    .help(workspace.isComparing ? "Return to a single outline and Source Notes" :
+                        "Compare all three outlines side by side")
                 }
                 Button(action: workspace.generateOpenings) {
                     Label("Generate Openings", systemImage: "arrow.right")
@@ -337,17 +413,7 @@ private struct PlaygroundView: View {
             }
         }
         .padding(10)
-        .background {
-            GeneratedColorWash()
-                .mask {
-                    RoundedRectangle(cornerRadius: 26)
-                        .padding(4)
-                        .blur(radius: 9)
-                }
-                .clipShape(.rect(cornerRadius: 22))
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
+        .background { OpeningColorBackdrop() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Compare openings")
     }
@@ -439,7 +505,7 @@ private struct PlaygroundView: View {
             DraftOpeningPanel(style: style) {
                 openingLine(outlines[style].hook, style: style, fontSize: 29)
             }
-            storyBeats(outlines, style: style, compact: false)
+            storyBeats(outlines, style: style)
         }
         .padding(19)
         .background(cardFill, in: .rect(cornerRadius: 14))
@@ -449,49 +515,26 @@ private struct PlaygroundView: View {
     }
 
     private func sideBySide(_ outlines: OutlineSet) -> some View {
-        let left = workspace.selection
-        let right = workspace.comparisonSelection
-        return VStack(alignment: .leading, spacing: 14) {
-            outlineNotice(outlines)
-            OpeningComparisonLayout(spacing: 14) {
-                comparisonOpening(outlines, style: left, title: "Left opening",
-                                  selection: Binding(get: { workspace.selection }, set: workspace.choose))
-                comparisonOpening(outlines, style: right, title: "Right opening",
-                                  selection: Binding(get: { workspace.comparisonSelection }, set: workspace.chooseComparison))
-            }
-            OpeningComparisonLayout(spacing: 14) {
-                storyBeats(outlines, style: left, compact: true)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("Left outline")
-                storyBeats(outlines, style: right, compact: true)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("Right outline")
+        let beats = OpeningStyle.allCases.map { outlines.beats(for: $0) }
+        return VStack(alignment: .leading, spacing: 12) {
+            outlineNotice(outlines, comparing: true)
+            OutlineComparisonBoard(beatCount: outlines.facts.count) { style in
+                ComparisonOpeningCard(style: style) {
+                    openingLine(outlines[style].hook, style: style, fontSize: 19)
+                }
+            } actions: { style in
+                outlineActions(style: style, compact: true)
+            } beat: { style, index in
+                OutlineBeatRow(index: index, beat: beats[style.rawValue][index], compact: true)
             }
         }
     }
 
-    private func comparisonOpening(_ outlines: OutlineSet, style: OpeningStyle, title: String,
-                                   selection: Binding<OpeningStyle>) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Picker(title, selection: selection) {
-                ForEach(OpeningStyle.allCases) { option in
-                    Label(option.title, systemImage: option.symbol)
-                        .tag(option)
-                }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .fixedSize()
-            .pointerStyle(.link)
-
-            openingLine(outlines[style].hook, style: style, fontSize: 20)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(cardFill.mix(with: .primary, by: 0.045), in: .rect(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12).strokeBorder(cardStroke).allowsHitTesting(false)
-        }
+    private func workspaceNotice(_ notice: String) -> some View {
+        Label(notice, systemImage: "exclamationmark.circle")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func openingLine(_ hook: String, style: OpeningStyle, fontSize: CGFloat) -> some View {
@@ -510,9 +553,10 @@ private struct PlaygroundView: View {
             ))
     }
 
-    @ViewBuilder private func outlineNotice(_ outlines: OutlineSet) -> some View {
+    @ViewBuilder private func outlineNotice(_ outlines: OutlineSet, comparing: Bool = false) -> some View {
         if workspace.hasChanges {
-            Label("Facts changed. Generate openings to update this outline.", systemImage: "arrow.clockwise")
+            Label(comparing ? "Facts changed. Generate openings to update these outlines." :
+                "Facts changed. Generate openings to update this outline.", systemImage: "arrow.clockwise")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -523,60 +567,57 @@ private struct PlaygroundView: View {
         }
     }
 
-    private func storyBeats(_ outlines: OutlineSet, style: OpeningStyle, compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 10 : 16) {
-            HStack(spacing: 8) {
-                Label("Story Beats", systemImage: "list.bullet.indent")
-                    .font(.system(size: compact ? 14 : 16, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                    .fixedSize()
-                Spacer(minLength: 3)
-                if let feedback = workspace.feedback, feedback.style == style {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(.secondary)
-                        .help(feedback.message)
-                        .accessibilityHidden(true)
+    private func outlineActions(style: OpeningStyle, compact: Bool) -> some View {
+        HStack(spacing: 8) {
+            let feedback = workspace.feedback
+            Button {
+                workspace.copyOutline(for: style)
+            } label: {
+                Label(compact ? "Copy" : "Copy Outline",
+                      systemImage: feedback?.style == style ? "checkmark" : "document.on.document")
+            }
+            .buttonStyle(.bordered)
+            .disabled(!workspace.canCopy)
+            .pointerStyle(workspace.canCopy ? .link : nil)
+            .help(feedback?.style == style ? feedback?.message ?? "" :
+                compact ? "Copy \(style.title) outline" : "Copy Outline (⇧⌘C)")
+            .accessibilityLabel(compact ? "Copy \(style.title) outline" : "Copy Outline")
+
+            Menu {
+                Button {
+                    workspace.copyOpening(for: style)
+                } label: {
+                    Label("Copy Opening", systemImage: "quote.opening")
                 }
                 Button {
-                    workspace.copyOutline(for: style)
+                    workspace.saveOutline(for: style)
                 } label: {
-                    Label(compact ? "Copy" : "Copy Outline", systemImage: "document.on.document")
+                    Label("Save as Markdown…", systemImage: "arrow.down.document")
                 }
-                .buttonStyle(.bordered)
-                .disabled(!workspace.canCopy)
-                .pointerStyle(workspace.canCopy ? .link : nil)
-                .help(compact ? "Copy \(style.title) outline" : "Copy Outline (⇧⌘C)")
-                .accessibilityLabel(compact ? "Copy \(style.title) outline" : "Copy Outline")
-
-                Menu {
-                    Button {
-                        workspace.copyOpening(for: style)
-                    } label: {
-                        Label("Copy Opening", systemImage: "quote.opening")
-                    }
-                    Button {
-                        workspace.saveOutline(for: style)
-                    } label: {
-                        Label("Save as Markdown…", systemImage: "arrow.down.document")
-                    }
-                } label: {
-                    Label("More Outline Actions", systemImage: "ellipsis")
-                        .labelStyle(.iconOnly)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .disabled(!workspace.canCopy)
-                .pointerStyle(workspace.canCopy ? .link : nil)
+            } label: {
+                Label(compact ? "\(style.title) outline actions" : "More Outline Actions", systemImage: "ellipsis")
+                    .labelStyle(.iconOnly)
             }
-            .frame(minHeight: 26)
-            .padding(.top, 1)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .disabled(!workspace.canCopy)
+            .pointerStyle(workspace.canCopy ? .link : nil)
+        }
+        .fixedSize()
+    }
+
+    private func storyBeats(_ outlines: OutlineSet, style: OpeningStyle) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            StoryBeatHeader {
+                outlineActions(style: style, compact: false)
+            }
 
             let beats = outlines.beats(for: style)
             let order = beats.map(\.id)
             let sourceRows = beats.enumerated().sorted { $0.element.id < $1.element.id }
             StoryBeatOrderLayout(order: order) {
                 ForEach(sourceRows, id: \.element.id) { index, beat in
-                    OutlineBeatRow(index: index, beat: beat, compact: compact)
+                    OutlineBeatRow(index: index, beat: beat)
                         .zIndex(index == 0 ? 1 : 0)
                         .accessibilitySortPriority(Double(beats.count - index))
                 }
@@ -584,6 +625,23 @@ private struct PlaygroundView: View {
             .animation(openingChangeAnimation, value: order)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+}
+
+// Measure each mode at its final width so text doesn't wrap and unwrap
+// while the editor divider moves across the results pane.
+private struct OutlineModeLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        return CGSize(width: proposal.width ?? sizes.map(\.width).max() ?? 0,
+                      height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(at: CGPoint(x: bounds.maxX, y: bounds.minY), anchor: .topTrailing,
+                          proposal: .unspecified)
+        }
     }
 }
 
