@@ -22,7 +22,7 @@ swiftc -sdk "$sdk" -target arm64-apple-macos26.0 -O -parse-as-library \
     -o "$contents/MacOS/Playground"
 
 cp -X "$source_dir/Info.plist" "$contents/"
-cp -X "$source_dir/AppIcon.icns" "$source_dir/Grain.png" "$contents/Resources/"
+cp -X "$source_dir/AppIcon.icns" "$source_dir/Grain.png" "$source_dir/Fah.png" "$contents/Resources/"
 xattr -cr "$bundle"
 codesign --force --sign - "$bundle"
 codesign --verify --deep --strict "$bundle"

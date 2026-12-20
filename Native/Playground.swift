@@ -23,6 +23,7 @@ struct PlaygroundApp: App {
                 } else {
                     Button("Generate Openings", action: workspace.generateOpenings)
                         .keyboardShortcut(.return)
+                        .disabled(workspace.showsDog)
                 }
 
                 Button("Copy Outline", action: workspace.copyOutline)
@@ -88,6 +89,8 @@ private struct PlaygroundView: View {
     @Namespace private var openingSelection
     @AppStorage("SourceNotesWidth") private var sidebarWidth = 440.0
     @GestureState private var sidebarDrag: CGFloat = 0
+    private static let dogPhoto = Bundle.main.url(forResource: "Fah", withExtension: "png")
+        .flatMap { NSImage(contentsOf: $0) }
 
     var body: some View {
         GeometryReader { geometry in
@@ -263,7 +266,30 @@ private struct PlaygroundView: View {
     private var cardFill: Color { WorkspaceSurface.elevated(in: colorScheme) }
     private var cardStroke: Color { Color(nsColor: .separatorColor).opacity(0.65) }
 
-    private func resultsPane(draftWidth: CGFloat, compareWidth: CGFloat) -> some View {
+    @ViewBuilder private func resultsPane(draftWidth: CGFloat, compareWidth: CGFloat) -> some View {
+        if workspace.showsDog, let photo = Self.dogPhoto {
+            GeometryReader { geometry in
+                let fillWidth = geometry.size.height * photo.size.width / photo.size.height
+                // In a tall pane, keep the nose and eyes in the crop.
+                let horizontalOffset = max(0, (fillWidth - geometry.size.width) / 2 - fillWidth * 0.18)
+                Image(nsImage: photo)
+                    .resizable()
+                    .interpolation(.none)
+                    .scaledToFill()
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .offset(x: horizontalOffset)
+                    .clipShape(.rect(cornerRadius: 22))
+                    .accessibilityLabel("Dog with its eyes closed in a sunny field")
+            }
+            .padding(.horizontal, 30)
+            .padding(.vertical, 26)
+            .background(Color(nsColor: .windowBackgroundColor))
+        } else {
+            outlineResultsPane(draftWidth: draftWidth, compareWidth: compareWidth)
+        }
+    }
+
+    private func outlineResultsPane(draftWidth: CGFloat, compareWidth: CGFloat) -> some View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {

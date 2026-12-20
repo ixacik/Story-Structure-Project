@@ -12,6 +12,7 @@ final class Workspace {
             UserDefaults.standard.set(source, forKey: Self.draftKey)
             notice = nil
             feedback = nil
+            if showsDog, isGenerating { cancelGeneration() }
         }
     }
 
@@ -41,9 +42,10 @@ final class Workspace {
     }
 
     var isGenerating: Bool { requestID != nil }
+    var showsDog: Bool { source.trimmingCharacters(in: .whitespacesAndNewlines) == "fah" }
     var hasChanges: Bool { outlines.map { $0.facts != facts } ?? false }
     var canCopy: Bool { outlines != nil && !hasChanges && !isGenerating }
-    var canChooseOpening: Bool { outlines != nil && !isGenerating }
+    var canChooseOpening: Bool { outlines != nil && !isGenerating && !showsDog }
     var canShowExample: Bool { !isGenerating && (facts.isEmpty || facts == TidesExample.facts) }
 
     func showExample() {
@@ -64,7 +66,7 @@ final class Workspace {
     }
 
     func generateOpenings() {
-        guard !isGenerating else { return }
+        guard !isGenerating, !showsDog else { return }
         let input = facts
         guard (3...8).contains(input.count) else {
             notice = "Enter 3 to 8 facts, one per line."
