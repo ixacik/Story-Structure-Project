@@ -10,7 +10,7 @@ stage=$(mktemp -d "$parent/.playground-build.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
 # Sign before giving the bundle an .app suffix so Finder cannot add metadata mid-build.
-bundle="$stage/Playground.bundle"
+bundle="$stage/Payload"
 contents="$bundle/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 
@@ -23,8 +23,14 @@ swiftc -sdk "$sdk" -target arm64-apple-macos26.0 -O -parse-as-library \
 
 cp -X "$source_dir/Info.plist" "$contents/"
 cp -X "$source_dir/AppIcon.icns" "$source_dir/Grain.png" "$source_dir/Fah.png" "$contents/Resources/"
-xattr -cr "$bundle"
-codesign --force --sign - "$bundle"
+attempt=1
+while :; do
+    xattr -cr "$bundle"
+    if codesign --force --sign - "$bundle"; then break; fi
+    if [ "$attempt" -eq 4 ]; then exit 1; fi
+    attempt=$((attempt + 1))
+    sleep 1
+done
 codesign --verify --deep --strict "$bundle"
 
 if [ -e "$app" ]; then
